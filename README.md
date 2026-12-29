@@ -1,4 +1,5 @@
 # AWS ECS-on-EC2 + FinOps Terraform Blueprint
+![Terraform CI](https://github.com/Chang4694/aws-ecs-ec2-finops-blueprint/actions/workflows/terraform-ci.yml/badge.svg)
 
 Production Infrastructure-as-Code reference pattern for **Amazon ECS on EC2** clusters optimized for COGS efficiency, high bin-packing density, and CIS security compliance:
 
