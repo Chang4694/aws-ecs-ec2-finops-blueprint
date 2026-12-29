@@ -1,68 +1,45 @@
-# AWS ECS-on-EC2 + FinOps Terraform Blueprint
+# AWS ECS on EC2 - Terraform Setup
 
 ![Terraform CI](https://github.com/Chang4694/aws-ecs-ec2-finops-blueprint/actions/workflows/terraform-ci.yml/badge.svg)
 
-Production Infrastructure-as-Code reference pattern for **Amazon ECS on EC2** clusters engineered for predictable SaaS COGS, high container bin-packing density, and CIS Benchmark security compliance.
+Modular Terraform configuration for running an **Amazon ECS cluster on EC2 instances** across private subnets, with Auto Scaling and basic cost controls.
 
-## Architecture & FinOps Topology
+> *Note: My day-to-day production Terraform code lives in private company repositories. I put together this small reference repo to show how I structure Terraform modules, EC2 Auto Scaling for ECS, and basic CI checks.*
+
+## Architecture Overview
 
 ```mermaid
-flowchart TB
-  GHA["GitHub Actions CI<br/>terraform fmt + init + validate"]
-  TF["Terraform Root Module<br/>default_tags: CostCenter, Environment<br/>S3 + DynamoDB State Lock Pattern"]
+flowchart TD
+  CI[GitHub Actions] --> TF[Terraform]
 
-  GHA -->|"Automated PR & Push Checks"| TF
+  subgraph AWS[AWS us-east-1]
+    ECS[ECS Cluster]
+    CP[Capacity Provider]
+    CW[CloudWatch Logs]
+    SSM[SSM Parameter Store]
 
-  subgraph AWS["AWS Cloud (us-east-1)"]
-    ECS["Amazon ECS Cluster (saas-core-ecs)<br/>Container Insights: Enabled"]
-    CP["ECS Capacity Provider<br/>Managed Scaling: 85% Target<br/>Managed Termination Protection"]
-    CW["CloudWatch Log Group<br/>/ecs/saas-core-ecs<br/>30-Day FinOps Retention Cap"]
-    SSM["AWS Systems Manager (SSM)<br/>AL2023 ECS AMI Lookup +<br/>Zero-SSH Session Manager"]
-
-    subgraph VPC["VPC (10.0.0.0/16) — Outbound-Only Node SG (Zero Inbound SSH)"]
-      LT["CIS-Hardened Launch Template<br/>ECS-Optimized AL2023 | IMDSv2 Required<br/>30GB Encrypted gp3 Root EBS"]
-      ASG["Mixed-Instances Auto Scaling Group (Min: 2 | Max: 10)<br/>Base: 2 RI / On-Demand | Burst: 75% Spot (price-capacity-optimized)"]
-
-      subgraph AZ1["Private Subnet — us-east-1a (10.0.1.0/24)"]
-        OD1["Baseline EC2 Host<br/>m6i.large (RI / Savings Plan)"]
-        SP1["Spot Burst Pool<br/>m6i.large | m5.large | c6i.large"]
-      end
-
-      subgraph AZ2["Private Subnet — us-east-1b (10.0.2.0/24)"]
-        OD2["Baseline EC2 Host<br/>m6i.large (RI / Savings Plan)"]
-        SP2["Spot Burst Pool<br/>m6i.large | m5.large | c6i.large"]
-      end
+    subgraph VPC[VPC Private Subnets]
+      LT[EC2 Launch Template]
+      ASG[Auto Scaling Group]
+      OD[On-Demand Base EC2]
+      SPOT[Spot Burst EC2]
     end
   end
 
-  TF -->|"Provisions"| ECS
-  ECS -->|"Default Strategy (Weight 100)"| CP
-  CP -->|"85% Bin-Packing & Scale-In Lock"| ASG
-  SSM -->|"Dynamic Recommended AMI"| LT
-  LT -->|"Instance Spec"| ASG
-  ASG --> OD1
-  ASG --> SP1
-  ASG --> OD2
-  ASG --> SP2
-  ECS -.->|"Metrics & Container Logs"| CW
-  SSM -.->|"IAM Session Access"| ASG
-
-  classDef cicd fill:#1e293b,stroke:#94a3b8,stroke-width:1.5px,color:#f8fafc
-  classDef control fill:#1e1b4b,stroke:#818cf8,stroke-width:1.5px,color:#f8fafc
-  classDef finops fill:#064e3b,stroke:#34d399,stroke-width:1.5px,color:#f8fafc
-  classDef security fill:#451a03,stroke:#fbbf24,stroke-width:1.5px,color:#f8fafc
-  classDef compute fill:#172554,stroke:#38bdf8,stroke-width:1.5px,color:#f8fafc
-
-  class GHA,TF cicd
-  class ECS control
-  class CP,ASG,SP1,SP2 finops
-  class SSM,LT,CW security
-  class OD1,OD2 compute
+  TF --> ECS
+  TF --> LT
+  SSM --> LT
+  LT --> ASG
+  ECS --> CP
+  CP --> ASG
+  ASG --> OD
+  ASG --> SPOT
+  ECS --> CW
 ```
 
-## Key Engineering Decisions
+## What This Covers
 
-- **FinOps Mixed-Instances ASG:** Pairs `on_demand_base_capacity` (aligned with EC2 Reserved Instances / Savings Plans) with a diversified `price-capacity-optimized` Spot pool (`m6i.large`, `m5.large`, `c6i.large`) handling 75% of burst capacity above baseline.
-- **Safe Bin-Packing & Scale-In:** ECS Capacity Provider Managed Scaling targets **85% cluster reservation** (`target_capacity = 85`) paired with **Managed Termination Protection** (`protect_from_scale_in = true`) so Auto Scaling never terminates an EC2 host running active tasks.
-- **CIS & Storage Hygiene:** Pulls the latest ECS-Optimized Amazon Linux 2023 AMI via SSM Parameter Store, enforces **IMDSv2** (`http_tokens = "required"`), replaces inbound SSH with **SSM Session Manager**, encrypts **`gp3` EBS** root volumes, enforces `CostCenter` tags, and caps CloudWatch log retention at 30 days.
-- **CI Guardrails:** Automated `terraform fmt -check` and `terraform validate` via GitHub Actions on every push.
+- **Modular Layout:** Split cleanly into root configuration (`main.tf`, `variables.tf`), `modules/vpc`, and `modules/ecs-ec2`.
+- **ECS + Auto Scaling:** Connects the ECS cluster to an EC2 Auto Scaling Group via a Capacity Provider so host scaling tracks container capacity needs without terminating active tasks during scale-in.
+- **Practical Cost Controls:** Uses On-Demand baseline instances (for Reserved Instance / Savings Plan coverage) with Spot instances for extra burst capacity, `gp3` root volumes, default cost tags, and a 30-day CloudWatch log retention limit.
+- **Instance Hygiene & CI:** Pulls the latest ECS-optimized Amazon Linux 2023 AMI from SSM, enforces IMDSv2, uses SSM Session Manager instead of inbound SSH, and runs `terraform fmt` and `terraform validate` in GitHub Actions.
